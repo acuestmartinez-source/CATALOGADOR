@@ -1,6 +1,7 @@
 """El modo servicio: lee el contrato, escribe el contrato, no repite y aprende de lo aceptado.
 Sin API: el agente se sustituye por un doble."""
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -340,3 +341,77 @@ def test_la_cache_del_ocr_de_una_foto_de_remesa_no_choca_con_otra_remesa():
     otra = agente.clave_ocr(Path("inter/para_catalogador/remesas/remesa-000002/A/01.jpg"))
     assert una == "remesa-000001_A_01" and una != otra
     assert agente.clave_ocr(Path("inter/para_catalogador/remesas/remesa-000001/01.jpg")) == "remesa-000001_01"
+
+
+def _remesa_con_fotos(tmp_path, monkeypatch):
+    """El montaje de siempre con la pieza A de la remesa-000001 y un doble que apunta las fotos que recibe."""
+    inter, imagenes = _montar(tmp_path, monkeypatch, peticiones=4)
+    recibido, de_verdad = {}, agente.catalogar
+
+    def apuntando(client, obra, fotos, **kw):
+        if obra["referencia"] is None:  # solo la pieza de remesa
+            recibido["fotos"] = fotos
+        return de_verdad(client, obra, fotos, **kw)
+
+    monkeypatch.setattr(agente, "catalogar", apuntando)
+    return inter, imagenes, servicio.leer_jsonl(inter / "para_catalogador" / "cola.jsonl")[3], recibido
+
+
+def _ficha_de(inter, id_peticion):
+    return next(f for f in servicio.leer_jsonl(inter / "de_catalogador" / "fichas.jsonl") if f["id_peticion"] == id_peticion)
+
+
+def test_una_foto_de_remesa_que_por_un_enlace_sale_de_su_carpeta_no_se_lee(tmp_path, monkeypatch):
+    inter, imagenes, pieza, recibido = _remesa_con_fotos(tmp_path, monkeypatch)
+    fuera = tmp_path / "fuera"  # las fotos están, pero fuera de la remesa: A es un enlace hacia allí
+    fuera.mkdir()
+    for r in pieza["imagenes"]:
+        Image.new("RGB", (300, 400), (230, 220, 200)).save(fuera / Path(r).name)
+    enlace = inter / "para_catalogador" / "remesas" / "remesa-000001" / "A"
+    enlace.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(fuera, enlace, target_is_directory=True)
+    except OSError:  # Windows sin el privilegio de enlaces: una unión de carpeta, que resolve() también sigue
+        import _winapi
+        _winapi.CreateJunction(str(fuera), str(enlace))
+    assert (inter / pieza["imagenes"][0]).exists()  # se ve por el enlace...
+    servicio.Servicio(inter, imagenes).vuelta()
+    assert "fotos" not in recibido  # ...y no sale a la API
+    assert _ficha_de(inter, "idn-000004")["error"] == "sin fotos en el almacén"
+
+
+def test_una_foto_de_remesa_de_mas_de_25_mb_se_salta(tmp_path, monkeypatch):
+    inter, imagenes, pieza, recibido = _remesa_con_fotos(tmp_path, monkeypatch)
+    primera, segunda = (inter / r for r in pieza["imagenes"])
+    primera.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (300, 400), (230, 220, 200)).save(primera)
+    segunda.write_bytes(primera.read_bytes() + b"\0" * 5000)
+    monkeypatch.setattr(servicio, "BYTES_POR_FOTO_DE_REMESA", primera.stat().st_size)  # 25 MB, a escala
+    assert servicio.BYTES_POR_FOTO_DE_REMESA == primera.stat().st_size and Image.MAX_IMAGE_PIXELS is not None
+    servicio.Servicio(inter, imagenes).vuelta()
+    assert recibido["fotos"] == [primera]
+    assert _ficha_de(inter, "idn-000004")["error"] is None
+
+
+def test_el_ocr_de_una_foto_de_remesa_trabaja_en_su_carpeta_y_una_ruta_larga_no_pasa_de_255_bytes(tmp_path, monkeypatch):
+    ndl = tmp_path / "ndl"
+    (ndl / ".venv" / "Scripts").mkdir(parents=True)
+    (ndl / ".venv" / "Scripts" / "python.exe").touch()
+    monkeypatch.setattr(agente, "NDL_OCR", ndl)
+    monkeypatch.setattr(agente, "OCR_CACHE", tmp_path / "_ocr")
+    salidas = []
+
+    def falso_ocr(orden, **kw):
+        salida, foto = Path(orden[orden.index("--output") + 1]), Path(orden[orden.index("--sourceimg") + 1])
+        salidas.append(salida.relative_to((tmp_path / "_ocr" / "_trabajo").resolve()).as_posix())
+        (salida / f"{foto.stem}.json").write_text(json.dumps({"imginfo": {"img_width": 10, "img_height": 10}, "contents": []}), encoding="utf-8")
+
+    monkeypatch.setattr("subprocess.run", falso_ocr)
+    for r in ("i/para_catalogador/remesas/remesa-000001/A/01.jpg", "i/para_catalogador/remesas/remesa-000002/A/01.jpg",
+              "IMAGENES/originales/TDP-008194/01.jpg"):
+        agente.ocr_ndl(tmp_path / r)
+    assert salidas == ["remesa-000001_A_01", "remesa-000002_A_01", "TDP-008194"]  # la de obra, como siempre
+    larga = Path("i/para_catalogador/remesas/remesa-000001") / ("ñ" * 100) / ("x" * 200) / "01.jpg"
+    clave = agente.clave_ocr(larga)
+    assert len(clave.encode("utf-8")) <= 250 and clave == agente.clave_ocr(larga)
+    assert clave != agente.clave_ocr(larga.with_name("02.jpg"))

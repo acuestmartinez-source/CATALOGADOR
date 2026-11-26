@@ -6,6 +6,7 @@ agente pidió en `buscar_mas`. Si en la fase A ya salió la misma estampa en uki
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -201,7 +202,12 @@ def clave_ocr(foto: Path) -> str:
     nombre no compartan lectura."""
     partes = foto.parts
     i = next((i for i in range(len(partes) - 2) if partes[i:i + 2] == ("para_catalogador", "remesas")), None)
-    return "_".join(partes[i + 2:-1] + (foto.stem,)) if i is not None else f"{foto.parent.name}_{foto.stem}"
+    clave = "_".join(partes[i + 2:-1] + (foto.stem,)) if i is not None else f"{foto.parent.name}_{foto.stem}"
+    if len(clave.encode("utf-8", "surrogatepass")) <= 250:  # 255 bytes de nombre, con «.json»
+        return clave
+    # 0.11.1: larga, se corta y lleva un hash corto de la entera; estable entre vueltas
+    corta = clave.encode("utf-8", "surrogatepass")[:239].decode("utf-8", "ignore")
+    return f"{corta}_{hashlib.sha1(clave.encode('utf-8', 'surrogatepass')).hexdigest()[:10]}"
 
 
 def ocr_ndl(foto: Path) -> list[dict]:
@@ -213,7 +219,9 @@ def ocr_ndl(foto: Path) -> list[dict]:
         python = NDL_OCR / ".venv" / "Scripts" / "python.exe"
         if not python.exists():
             raise RuntimeError(f"No encuentro el OCR de la NDL en {NDL_OCR}; pon TDP_NDL_OCR en .env")
-        temporal = OCR_CACHE / "_trabajo" / foto.parent.name
+        # 0.11.1: la de remesa trabaja en una carpeta suya (dos remesas con la misma pieza y foto no se pisan)
+        clave = clave_ocr(foto)
+        temporal = OCR_CACHE / "_trabajo" / (foto.parent.name if clave == f"{foto.parent.name}_{foto.stem}" else clave)
         temporal.mkdir(parents=True, exist_ok=True)
         subprocess.run([str(python), "ocr.py", "--sourceimg", str(foto.resolve()), "--output", str(temporal.resolve())],
                        cwd=NDL_OCR / "src", check=True, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})

@@ -175,6 +175,16 @@ def aceptada_valida(a: dict) -> bool:
 
 REMESA, PIEZA = re.compile(r"remesa-[0-9]{6}"), re.compile(r"[A-Za-z0-9-]{1,20}")
 FOTOS_POR_PIEZA = 6  # una pieza de remesa; la petición de una obra sigue con 2
+BYTES_POR_FOTO_DE_REMESA = 25 * 1024 * 1024  # los píxeles los frena Image.MAX_IMAGE_PIXELS de Pillow, que sigue puesto
+
+
+def _de_su_remesa(foto: Path, carpeta: Path) -> bool:
+    """CATALOGADOR 0.11.1: una foto de remesa vale si su ruta real (sin enlaces) queda dentro de la carpeta real de
+    su remesa y no pasa de 25 MB; si no, es como si no estuviera."""
+    try:
+        return foto.resolve().is_relative_to(carpeta) and foto.stat().st_size <= BYTES_POR_FOTO_DE_REMESA
+    except OSError:
+        return False
 
 
 def peticion_valida(p: dict) -> bool:
@@ -338,7 +348,9 @@ class Servicio:
         remesa = p.get("remesa") is not None  # una pieza de remesa: sus fotos están en el intercambio, y hasta 6
         base, tope = (self.intercambio, FOTOS_POR_PIEZA) if remesa else (self.imagenes, 2)
         nombre = clave_de(p)
-        fotos = [] if aplazar else [base / r for r in p.get("imagenes") or [] if _existe(base / r)][:tope]
+        carpeta = (self.intercambio / "para_catalogador" / "remesas" / p["remesa"]).resolve() if remesa else None
+        fotos = [] if aplazar else [base / r for r in p.get("imagenes") or [] if _existe(base / r)
+                                   and (carpeta is None or _de_su_remesa(base / r, carpeta))][:tope]
         clave = (p.get("grupo"), serie_conocida(p))  # D-1798: hermanas = mismo grupo y misma serie confirmada
         if self.en_seco:  # en seco solo se dice lo que pasaría: ni estado, ni ficha, ni la petición por hecha
             corta = clave in self.primeras and clave[1]

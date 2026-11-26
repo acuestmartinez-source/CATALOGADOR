@@ -107,4 +107,6 @@ lo mismo que de una obra: las fotos, las medidas si vienen y la serie conocida; 
 Lo aceptado de una pieza de remesa no se aprende todavía: `aceptadas.jsonl` sigue pidiendo una referencia.
 **Descarta:** adjuntar documentos de la remesa (PDF, texto) al modelo: D-991 de la casa limita lo que sale a
 la foto, las medidas y la serie conocida, y un archivo puede llevar personas, precios o ubicaciones; si la casa
-lo firma, será una 0.11.1. CATALOGADOR no borra nada del intercambio: las carpetas de remesa son del Gestor.
+lo firma, será otra versión. CATALOGADOR no borra nada del intercambio: las carpetas de remesa son del Gestor.
+**0.11.1:** una foto de remesa que por un enlace sale de la carpeta real de su remesa, o que pasa de 25 MB, se
+da por no estar (sin ninguna, la pieza termina en «sin fotos en el almacén»); el límite de píxeles es el de Pillow.
