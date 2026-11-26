@@ -79,7 +79,7 @@ LUPA = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "imagen": {"type": "integer", "description": "1 o 2"},
+            "imagen": {"type": "integer", "description": "el número de la foto, desde 1"},
             "x0": {"type": "integer"}, "y0": {"type": "integer"}, "x1": {"type": "integer"}, "y1": {"type": "integer"},
             "mejora": {"type": "string", "enum": ["ninguna", "contraste", "sin_rojo", "solo_rojo", "tinta"]},
         },
@@ -194,11 +194,21 @@ def ejecutar(nombre: str, entrada: dict, imagenes: list[Path]) -> list[dict] | s
 
 # ---------------------------------------------------------------- OCR
 
+def clave_ocr(foto: Path) -> str:
+    """El nombre de la caché del OCR de una foto: `<carpeta>_<nombre>`, como siempre, para las fotos de una obra
+    (su carpeta es la referencia). Una foto de remesa (CATALOGADOR 0.11.0) lleva toda su ruta desde
+    `para_catalogador/remesas/`, con la remesa y lo que haya debajo, para que dos remesas con fotos del mismo
+    nombre no compartan lectura."""
+    partes = foto.parts
+    i = next((i for i in range(len(partes) - 2) if partes[i:i + 2] == ("para_catalogador", "remesas")), None)
+    return "_".join(partes[i + 2:-1] + (foto.stem,)) if i is not None else f"{foto.parent.name}_{foto.stem}"
+
+
 def ocr_ndl(foto: Path) -> list[dict]:
     """Bloques de texto leídos por NDL古典籍OCR-Lite, con caja en 0–1000. En caché por foto."""
     import subprocess
 
-    cache = OCR_CACHE / f"{foto.parent.name}_{foto.stem}.json"
+    cache = OCR_CACHE / f"{clave_ocr(foto)}.json"
     if not cache.exists():
         python = NDL_OCR / ".venv" / "Scripts" / "python.exe"
         if not python.exists():

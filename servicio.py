@@ -134,7 +134,8 @@ def ficha_de_intercambio(peticion: dict, r: dict) -> dict:
                                     "censor": d.get("lectura") or d.get("sello")}.get(campo)}
         if campo == "titulo":
             datos[campo]["construido"] = bool(d.get("construido"))
-    return {"id_peticion": peticion["id_peticion"], "referencia": peticion["referencia"], "version_catalogador": "v4",
+    return {"id_peticion": peticion["id_peticion"], "referencia": peticion.get("referencia"), **de_remesa(peticion),
+            "version_catalogador": "v4",
             "modelo": r.get("modelo"), "terminado_en": _ahora(), "coste_eur": r.get("coste_eur", 0.0),
             "fases": r.get("fases"), "tipo_obra": fi.get("tipo_obra"), "datos": datos,
             "para_web": r.get("para_web") or F.para_web(fi),
@@ -172,17 +173,45 @@ def aceptada_valida(a: dict) -> bool:
             and isinstance(campos, dict) and isinstance(campos.get("serie") or {}, dict))
 
 
+REMESA, PIEZA = re.compile(r"remesa-[0-9]{6}"), re.compile(r"[A-Za-z0-9-]{1,20}")
+FOTOS_POR_PIEZA = 6  # una pieza de remesa; la petición de una obra sigue con 2
+
+
 def peticion_valida(p: dict) -> bool:
-    """Lo que llega en `cola.jsonl`, sin fiarse: el id es `idn-` y seis cifras y la referencia `TDP-` y seis
-    cifras (van a nombres de fichero), el grupo es texto o nada, y cada imagen es una ruta relativa que no
-    sale del almacén."""
+    """Lo que llega en `cola.jsonl`, sin fiarse: el id es `idn-` y seis cifras, el grupo es texto o nada, y cada
+    imagen es una ruta relativa que no sale del almacén. Una petición es de una obra (sin `remesa`: la referencia
+    `TDP-` y seis cifras, que va a nombres de fichero) o de una pieza de remesa (CATALOGADOR 0.11.0: `remesa-` y
+    seis cifras, `pieza` de 1 a 20 `[A-Za-z0-9-]`, sin referencia, `imagenes_en: "intercambio"` y de 1 a 6 fotos,
+    todas dentro de `para_catalogador/remesas/<remesa>/`). Una mezcla de las dos no vale."""
     imagenes = p.get("imagenes") or []
-    return (isinstance(p.get("id_peticion"), str) and PETICION.fullmatch(p["id_peticion"]) is not None
-            and isinstance(p.get("referencia"), str) and REFERENCIA.fullmatch(p["referencia"]) is not None
-            and isinstance(p.get("grupo"), (str, type(None))) and isinstance(imagenes, list)
-            and all(isinstance(r, str) and all(not q.anchor and ".." not in q.parts  # ni C:\, ni /, ni \\servidor, ni ..
-                                               and all(len(c.encode("utf-8", "surrogatepass")) <= LARGO_COMPONENTE for c in q.parts)
-                                               for q in (PureWindowsPath(r), PurePosixPath(r))) for r in imagenes))
+    comun = (isinstance(p.get("id_peticion"), str) and PETICION.fullmatch(p["id_peticion"]) is not None
+             and isinstance(p.get("grupo"), (str, type(None))) and isinstance(imagenes, list)
+             and all(isinstance(r, str) and all(not q.anchor and ".." not in q.parts  # ni C:\, ni /, ni \\servidor, ni ..
+                                                and all(len(c.encode("utf-8", "surrogatepass")) <= LARGO_COMPONENTE for c in q.parts)
+                                                for q in (PureWindowsPath(r), PurePosixPath(r))) for r in imagenes))
+    if p.get("remesa") is None:
+        return comun and isinstance(p.get("referencia"), str) and REFERENCIA.fullmatch(p["referencia"]) is not None
+    remesa = p["remesa"]
+    return (comun and p.get("referencia") is None and isinstance(remesa, str) and REMESA.fullmatch(remesa) is not None
+            and isinstance(p.get("pieza"), str) and PIEZA.fullmatch(p["pieza"]) is not None
+            and p.get("imagenes_en") == "intercambio" and 1 <= len(imagenes) <= FOTOS_POR_PIEZA
+            and all(PurePosixPath(r).parts[:3] == ("para_catalogador", "remesas", remesa)
+                    and len(PurePosixPath(r).parts) > 3 for r in imagenes))
+
+
+def de_remesa(p: dict) -> dict:
+    """Lo que una pieza de remesa añade a su línea de `fichas.jsonl` y `estado.jsonl`: `remesa`, `pieza` y, si
+    vino y vale, el `nombre` que le puso la persona (saneado como la serie, D-1787). Vacío en una de obra."""
+    if p.get("remesa") is None:
+        return {}
+    nombre = texto_limpio(p.get("nombre"), 120)
+    return {"remesa": p["remesa"], "pieza": p["pieza"], **({"nombre": nombre} if nombre else {})}
+
+
+def clave_de(p: dict) -> str:
+    """El nombre de una petición en `resultados/servicio/`, en el registro y en la memoria de series: su
+    referencia, o su `id_peticion` (ya validado) si es una pieza de remesa, que no tiene referencia."""
+    return p.get("referencia") or p["id_peticion"]
 
 
 def serie_conocida(p: dict) -> str | None:
@@ -241,7 +270,7 @@ def anotar(foto: Path, linea: dict, carpeta: Path) -> str | None:
         dibujar(foto, marcas).save(parcial, "JPEG", quality=85)
         parcial.replace(destino)
     except Exception as e:  # una foto que no se deja dibujar no tumba la propuesta
-        print(f"{linea['referencia']}: sin foto anotada ({type(e).__name__})", flush=True)
+        print(f"{linea['referencia'] or linea['id_peticion']}: sin foto anotada ({type(e).__name__})", flush=True)
         return None
     return f"{carpeta.name}/{destino.name}"
 
@@ -256,7 +285,7 @@ class Servicio:
         self.anotadas = intercambio / "de_catalogador" / "anotadas"
         self.correcciones = intercambio / "para_catalogador" / "biblioteca_correcciones.jsonl"
         self.biblioteca = intercambio / "de_catalogador" / "biblioteca.jsonl"
-        self.imagenes, self.desde, self.hasta, self.en_seco = imagenes, desde, hasta, en_seco
+        self.intercambio, self.imagenes, self.desde, self.hasta, self.en_seco = intercambio, imagenes, desde, hasta, en_seco
         self.client = None
         self.hecho = leer_hecho()
         self.sin_miniatura: set[str] = set()  # los recortes propios que no se dejaron leer: un aviso por proceso
@@ -273,8 +302,8 @@ class Servicio:
             print(texto, flush=True)
 
     def estado_de(self, p: dict, estado: str, detalle: str = "") -> None:
-        anadir(self.estado, {"id_peticion": p["id_peticion"], "referencia": p["referencia"], "estado": estado,
-                             "en": _ahora(), "detalle": detalle}, "estado")
+        anadir(self.estado, {"id_peticion": p["id_peticion"], "referencia": p.get("referencia"), **de_remesa(p),
+                             "estado": estado, "en": _ahora(), "detalle": detalle}, "estado")
         self.ultimo[p["id_peticion"]] = estado  # después: si el NAS se corta al escribir, la vuelta siguiente la escribe
 
     def pendientes(self) -> list[list[dict]]:
@@ -306,13 +335,17 @@ class Servicio:
 
     def una(self, p: dict) -> None:
         aplazar = fuera_de_hora(self.hasta, desde=self.desde)
-        fotos = [] if aplazar else [self.imagenes / r for r in p.get("imagenes") or [] if _existe(self.imagenes / r)][:2]
+        remesa = p.get("remesa") is not None  # una pieza de remesa: sus fotos están en el intercambio, y hasta 6
+        base, tope = (self.intercambio, FOTOS_POR_PIEZA) if remesa else (self.imagenes, 2)
+        nombre = clave_de(p)
+        fotos = [] if aplazar else [base / r for r in p.get("imagenes") or [] if _existe(base / r)][:tope]
         clave = (p.get("grupo"), serie_conocida(p))  # D-1798: hermanas = mismo grupo y misma serie confirmada
         if self.en_seco:  # en seco solo se dice lo que pasaría: ni estado, ni ficha, ni la petición por hecha
             corta = clave in self.primeras and clave[1]
             if clave[0] and fotos and not aplazar:  # en seco no hay API: se da por documentada la primera
                 self.primeras.setdefault(clave, {})
-            print(f"{p['referencia']}: " + ("se aplazaría" if aplazar else "terminaría en error: sin fotos en el almacén"
+            print(f"{nombre}: " + (f"pieza {p['pieza']} de la {p['remesa']}, fotos del intercambio; " if remesa else "")
+                  + ("se aplazaría" if aplazar else "terminaría en error: sin fotos en el almacén"
                   if not fotos else f"se haría con {len(fotos)} foto(s)" + (", corta si la primera del grupo sale documentada"
                                                                          if corta else "")), flush=True)
             return
@@ -334,7 +367,8 @@ class Servicio:
                            else "fase A: lupa, firmas, sellos y ukiyo-e.org")
             if self.client is None:
                 self.client = agente.cliente()
-            obra = {"referencia": p["referencia"], "alto_cm": p.get("alto_cm"), "ancho_cm": p.get("ancho_cm")}
+            # sin medidas (una pieza de remesa puede no traerlas) van None y el agente pone «—»: no se inventan
+            obra = {"referencia": p.get("referencia"), "alto_cm": p.get("alto_cm"), "ancho_cm": p.get("ancho_cm")}
             # D-1840: de la petición solo salen las fotos, las medidas, la serie conocida (D-991 del Gestor) y las
             # parecidas de la casa sin referencia (D-2726 del Gestor); las pistas con `url` se leen y no se mandan
             pedir = dict(series=series, serie_conocida=serie_conocida(p), parecidas=parecidas_de_la_casa(p))
@@ -350,22 +384,24 @@ class Servicio:
             # Al intercambio va un motivo FIJO: el texto de una excepción puede llevar una ruta del NAS
             # o el cuerpo de un error de la API, y la ficha del Gestor lo pinta a cualquier cuenta.
             # El texto entero queda en el registro del contenedor y en resultados/servicio/.
-            print(f"{p['referencia']}: {type(e).__name__}: {e}", flush=True)
+            print(f"{nombre}: {type(e).__name__}: {e}", flush=True)
             (RAIZ / "resultados" / "servicio").mkdir(parents=True, exist_ok=True)
-            (RAIZ / "resultados" / "servicio" / f"{p['referencia']}.error.txt").write_text(f"{type(e).__name__}: {e}\n", encoding="utf-8")
+            (RAIZ / "resultados" / "servicio" / f"{nombre}.error.txt").write_text(f"{type(e).__name__}: {e}\n", encoding="utf-8")
             self.terminar(p, None, motivo_sin_detalles(e))
             return
-        F.recordar_serie(MEMORIA, r.get("ficha"), p["referencia"])
-        primera = F.hermana_de(r.get("ficha"), p["referencia"])
+        # en `obras` de la memoria va `nombre` (el id_peticion en una remesa); nunca sale a la API (D-1840)
+        F.recordar_serie(MEMORIA, r.get("ficha"), nombre)
+        primera = F.hermana_de(r.get("ficha"), nombre)
         if clave[0] and primera and primera["autor"]:  # sin autor publicable no hay nada que confirmar: completa
             self.primeras.setdefault(clave, primera)
         (RAIZ / "resultados" / "servicio").mkdir(parents=True, exist_ok=True)
-        (RAIZ / "resultados" / "servicio" / f"{p['referencia']}.json").write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
+        (RAIZ / "resultados" / "servicio" / f"{nombre}.json").write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
         self.terminar(p, r, None, fotos[0])
 
     def terminar(self, p: dict, r: dict | None, error: str | None, foto: Path | None = None) -> None:
         if error:
-            anadir(self.fichas, {"id_peticion": p["id_peticion"], "referencia": p["referencia"], "version_catalogador": "v4",
+            anadir(self.fichas, {"id_peticion": p["id_peticion"], "referencia": p.get("referencia"), **de_remesa(p),
+                                 "version_catalogador": "v4",
                                  "terminado_en": _ahora(), "datos": {}, "para_web": {}, "vinculadas": [], "error": error}, "fichas")
             self.estado_de(p, "error", error)
         else:
@@ -376,7 +412,7 @@ class Servicio:
             self.estado_de(p, "lista", f"{r.get('coste_eur', 0):.2f} € · fases {r.get('fases')}")
         self.hecho["peticiones"].append(p["id_peticion"])
         guardar_hecho(self.hecho)
-        print(f"{p['referencia']}: {'ERROR ' + error if error else 'lista'}", flush=True)
+        print(f"{clave_de(p)}: {'ERROR ' + error if error else 'lista'}", flush=True)
 
     def aprender(self) -> int:
         """Lo que una persona aceptó pasa a la biblioteca, a la memoria de series y al conjunto de oro."""

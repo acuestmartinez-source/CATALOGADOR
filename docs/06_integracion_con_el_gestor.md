@@ -95,3 +95,16 @@ la primera, si esa sale documentada, van con una pasada corta (D-1798, `docs/10_
 Desde la 0.6.1 (D-1840) el servicio lee las `pistas` de la petición, que el contrato sigue trayendo,
 pero no las manda a la API: de la petición salen solo las fotos, las medidas y la serie conocida. Hasta que el contenedor exista, el servicio se puede lanzar desde este PC apuntando
 `TDP_INTERCAMBIO` e `TDP_IMAGENES` al NAS: el contrato es el mismo.
+
+**Remesas (CATALOGADOR 0.11.0, 26/11/2026).** Una fila de la cola puede ser una pieza de una remesa: fotos de
+estampas que aún no son obras del Gestor, subidas por la casa a `para_catalogador/remesas/<remesa>/` del
+intercambio (`imagenes_en: "intercambio"`), de 1 a 6 por pieza y sin referencia. Se atiende como una obra; lo
+que cambia: las fotos se leen del intercambio y no de `TDP_IMAGENES`; en `resultados/servicio/`, en el registro
+y en `obras` de la memoria de series la pieza va por su `id_peticion` (nunca una referencia inventada; esa
+lista no sale a la API, D-1840); la caché del OCR lleva la ruta desde `remesas/` para que dos remesas con fotos
+del mismo nombre no se pisen; y si no trae medidas, el agente las da por desconocidas («—»). Hacia la API sale
+lo mismo que de una obra: las fotos, las medidas si vienen y la serie conocida; el `nombre` de la remesa no sale.
+Lo aceptado de una pieza de remesa no se aprende todavía: `aceptadas.jsonl` sigue pidiendo una referencia.
+**Descarta:** adjuntar documentos de la remesa (PDF, texto) al modelo: D-991 de la casa limita lo que sale a
+la foto, las medidas y la serie conocida, y un archivo puede llevar personas, precios o ubicaciones; si la casa
+lo firma, será una 0.11.1. CATALOGADOR no borra nada del intercambio: las carpetas de remesa son del Gestor.

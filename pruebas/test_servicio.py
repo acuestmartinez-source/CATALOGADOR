@@ -270,3 +270,73 @@ def test_la_tercera_del_contrato_trae_una_parecida_de_la_casa_y_se_atiende(tmp_p
     assert len(servicio.parecidas_de_la_casa(tercera)) == 1
     servicio.Servicio(inter, imagenes).vuelta()
     assert "idn-000003" in [f["id_peticion"] for f in servicio.leer_jsonl(inter / "de_catalogador" / "fichas.jsonl")]
+
+
+# ---------------------------------------------------------------- remesas (CATALOGADOR 0.11.0)
+
+def _cuarta():
+    """La fila de remesa del ejemplo del contrato: una pieza sin obra en el Gestor, con sus fotos en el intercambio."""
+    return servicio.leer_jsonl(CONTRATOS / "para_catalogador" / "cola.jsonl")[3]
+
+
+def test_una_pieza_de_remesa_vale_sola_y_cualquier_mezcla_o_ruta_fuera_de_su_carpeta_no():
+    p = _cuarta()
+    assert servicio.peticion_valida(p)
+    sin_extras = {k: v for k, v in p.items() if k not in ("nombre", "alto_cm", "ancho_cm", "referencia")}
+    assert servicio.peticion_valida(sin_extras)  # sin nombre, sin medidas y sin la clave referencia
+    otra = "para_catalogador/remesas/remesa-000002/A/01.jpg"
+    for malo in ({"referencia": "TDP-008194"}, {"imagenes_en": None}, {"remesa": "lote-000001"},
+                 {"pieza": "A B"}, {"pieza": "x" * 21}, {"imagenes": []}, {"imagenes": [p["imagenes"][0]] * 7},
+                 {"imagenes": [otra]}, {"imagenes": ["originales/TDP-008194/01.jpg"]},
+                 {"imagenes": ["para_catalogador/remesas/remesa-000001"]},
+                 {"imagenes": ["para_catalogador/remesas/remesa-000001/../remesa-000002/01.jpg"]}):
+        assert not servicio.peticion_valida({**p, **malo}), malo
+    assert servicio.peticion_valida({**p, "imagenes": [p["imagenes"][0]] * 6})
+    # el nombre se sanea como la serie; uno que no vale no tira la petición, solo no sale
+    assert servicio.de_remesa({**p, "nombre": " Feria   de\toctubre "})["nombre"] == "Feria de octubre"
+    assert "nombre" not in servicio.de_remesa({**p, "nombre": "x\x07"}) and servicio.de_remesa({"referencia": "TDP-1"}) == {}
+
+
+def test_la_pieza_de_remesa_se_lee_del_intercambio_y_sale_sin_referencia_con_su_remesa_y_pieza(tmp_path, monkeypatch, capsys):
+    inter, imagenes = _montar(tmp_path, monkeypatch, peticiones=4)
+    filas = servicio.leer_jsonl(inter / "para_catalogador" / "cola.jsonl")
+    cabecera = json.loads((inter / "para_catalogador" / "cola.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert cabecera["filas"] == len(filas) == 4  # el ejemplo del contrato, con su cabecera al día
+    shutil.rmtree(imagenes / "para_catalogador")  # en el almacén no están: solo en el intercambio
+    for r in filas[3]["imagenes"]:
+        (inter / r).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (300, 400), (230, 220, 200)).save(inter / r)
+    servicio.Servicio(inter, imagenes, en_seco=True).vuelta()  # en seco dice qué haría, y no escribe nada
+    assert "idn-000004: pieza A de la remesa-000001, fotos del intercambio; se haría con 2 foto(s)" in capsys.readouterr().out
+    assert not (inter / "de_catalogador" / "fichas.jsonl").exists()
+    recibido = {}
+    de_verdad = agente.catalogar
+
+    def apuntando(client, obra, fotos, **kw):
+        recibido[obra["referencia"]] = (obra, fotos)
+        return de_verdad(client, obra, fotos, **kw)
+
+    monkeypatch.setattr(agente, "catalogar", apuntando)
+    servicio.Servicio(inter, imagenes).vuelta()
+    obra, fotos = recibido[None]
+    assert fotos == [inter / r for r in filas[3]["imagenes"]]
+    assert obra == {"referencia": None, "alto_cm": None, "ancho_cm": None}  # sin medidas: no se inventan
+    linea = next(f for f in servicio.leer_jsonl(inter / "de_catalogador" / "fichas.jsonl") if f["id_peticion"] == "idn-000004")
+    assert linea["referencia"] is None and (linea["remesa"], linea["pieza"]) == ("remesa-000001", "A")
+    assert linea["nombre"] == "Estampas de la feria de octubre" and linea["error"] is None
+    assert linea["anotada"] == "anotadas/idn-000004.jpg" and (inter / "de_catalogador" / linea["anotada"]).exists()
+    estados = [e for e in servicio.leer_jsonl(inter / "de_catalogador" / "estado.jsonl") if e["id_peticion"] == "idn-000004"]
+    assert estados[-1]["estado"] == "lista" and all(e["referencia"] is None and e["pieza"] == "A" for e in estados)
+    assert (tmp_path / "resultados" / "servicio" / "idn-000004.json").exists()
+    # la memoria de series no apunta una referencia falsa: la pieza va por su id_peticion
+    assert "idn-000004" in json.loads(servicio.MEMORIA.read_text(encoding="utf-8"))[0]["obras"]
+    # las de obra, como siempre
+    assert {f["id_peticion"]: f["referencia"] for f in servicio.leer_jsonl(inter / "de_catalogador" / "fichas.jsonl")}["idn-000001"] == "TDP-008194"
+
+
+def test_la_cache_del_ocr_de_una_foto_de_remesa_no_choca_con_otra_remesa():
+    assert agente.clave_ocr(Path("IMAGENES/originales/TDP-008194/01.jpg")) == "TDP-008194_01"  # la de obra, igual
+    una = agente.clave_ocr(Path("inter/para_catalogador/remesas/remesa-000001/A/01.jpg"))
+    otra = agente.clave_ocr(Path("inter/para_catalogador/remesas/remesa-000002/A/01.jpg"))
+    assert una == "remesa-000001_A_01" and una != otra
+    assert agente.clave_ocr(Path("inter/para_catalogador/remesas/remesa-000001/01.jpg")) == "remesa-000001_01"
