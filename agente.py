@@ -238,8 +238,16 @@ def ocr_ndl(foto: Path) -> list[dict]:
         clave = clave_ocr(foto)
         temporal = OCR_CACHE / "_trabajo" / (foto.parent.name if clave == f"{foto.parent.name}_{foto.stem}" else clave)
         temporal.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(python), "ocr.py", "--sourceimg", str(foto.resolve()), "--output", str(temporal.resolve())],
-                       cwd=NDL_OCR / "src", check=True, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        hecho = subprocess.run([str(python), "ocr.py", "--sourceimg", str(foto.resolve()), "--output", str(temporal.resolve())],
+                               cwd=NDL_OCR / "src", capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        if hecho.returncode:
+            error = (hecho.stderr or b"").decode("utf-8", "replace")
+            if "ZeroDivisionError" not in error:
+                raise RuntimeError(f"El OCR de la NDL falló: {error[-500:]}")
+            # sin una sola línea de texto, el OCR divide por cero (ocr.py, alllinecnt): es una foto sin texto
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text("[]", encoding="utf-8")
+            return []
         crudo = json.loads((temporal / f"{foto.stem}.json").read_text(encoding="utf-8"))
         ancho, alto = crudo["imginfo"]["img_width"], crudo["imginfo"]["img_height"]
         bloques = []

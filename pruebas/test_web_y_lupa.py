@@ -1,8 +1,10 @@
 """0.12.0: la búsqueda web sin código de por medio, el error que se guarda y la lupa con margen. Sin API: dobles."""
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace as N
 
+import pytest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -64,3 +66,17 @@ def test_un_caracter_mal_leido_no_pierde_al_artista(monkeypatch):
     monkeypatch.setattr(firmas, "_tabla", lambda: [fila, otra])
     assert [f["nombre"] for f in firmas.parecidas("省高")] == ["Seitei"]
     assert firmas.parecidas("省亭") == []  # bien leído: no hacen falta pistas
+
+
+def test_una_foto_sin_texto_no_para_la_obra(tmp_path, monkeypatch):
+    python = tmp_path / ".venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    monkeypatch.setattr(agente, "NDL_OCR", tmp_path)
+    monkeypatch.setattr(agente, "OCR_CACHE", tmp_path / "_ocr")
+    foto, error = _foto(tmp_path), [b"MemoryError"]
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: N(returncode=1, stderr=error[0]))
+    with pytest.raises(RuntimeError, match="MemoryError"):  # otro fallo no se toma por una foto sin texto
+        agente.ocr_ndl(foto)
+    error[0] = b"ZeroDivisionError: division by zero"
+    assert agente.ocr_ndl(foto) == []
