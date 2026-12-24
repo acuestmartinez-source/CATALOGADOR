@@ -17,7 +17,7 @@ import urllib.request
 from functools import lru_cache
 from pathlib import Path
 
-from sellos import _cjk, _plano
+from sellos import ANTIGUAS, _cjk, _plano
 
 RAIZ = Path(__file__).resolve().parent
 URL = "https://www.ukiyoesig.net/artistsigs.html"
@@ -116,6 +116,23 @@ def buscar(consulta: str, limite: int = 10) -> list[dict]:
         if len(salida) >= limite:
             break
     return salida
+
+
+def parecidas(consulta: str, limite: int = 8) -> list[dict]:
+    """Nombres de artista que se diferencian de lo leído en UN carácter, por si ese se leyó mal (省高 → 省亭).
+    Son pistas para volver a mirar el sello, nunca un cotejo. Vacío si algún nombre está entero en lo leído."""
+    leido = "".join(c for c in (consulta or "").translate(ANTIGUAS) if _cjk(c) or c == "□")
+    vistos: dict[str, dict] = {}
+    for f in _tabla():
+        nombre = f["nombre_kanji"].translate(ANTIGUAS)
+        if len(nombre) < 2 or _cjk(nombre) != set(nombre):
+            continue
+        if nombre in leido:
+            return []
+        trozos = (leido[i:i + len(nombre)] for i in range(len(leido) - len(nombre) + 1))
+        if any(sum(a != b for a, b in zip(t, nombre)) == 1 for t in trozos):
+            vistos.setdefault(f["id_nombre"], f)
+    return list(vistos.values())[:limite]
 
 
 if __name__ == "__main__":

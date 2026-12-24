@@ -77,8 +77,11 @@ def mejorar(im: Image.Image, mejora: str) -> Image.Image:
         if mejora == "sin_rojo":  # el sello rojo se vuelve papel y queda la tinta negra
             gris[rojo > 0] = 255
             gris = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gris)
-        else:  # solo el sello, en negro sobre blanco
-            gris = np.where(rojo > 0, 0, 255).astype(np.uint8)
+        else:  # solo el sello, oscuro sobre blanco y con sus grises: en blanco y negro puro se empastaban los trazos
+            b, g, r = (c.astype(np.int16) for c in cv2.split(bgr))
+            cuanto = np.clip(r - (g + b) // 2, 0, None)
+            cuanto = np.clip(cuanto - np.percentile(cuanto, 20), 0, None)  # el tono del papel
+            gris = (255 - np.clip(cuanto * 255 / max(np.percentile(cuanto, 99), 1), 0, 255)).astype(np.uint8)
         salida = cv2.cvtColor(gris, cv2.COLOR_GRAY2BGR)
     elif mejora == "tinta":
         gris = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -88,6 +91,30 @@ def mejorar(im: Image.Image, mejora: str) -> Image.Image:
     else:
         raise ValueError(f"Mejora desconocida: {mejora}. Son: {', '.join(MEJORAS)}")
     return Image.fromarray(cv2.cvtColor(salida, cv2.COLOR_BGR2RGB))
+
+
+def rojo_casi_ausente(im: Image.Image) -> bool:
+    """Si «solo_rojo» dejaría el recorte casi en blanco: el sello es negro y ese filtro lo borra."""
+    hsv = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2HSV)
+    rojo = cv2.inRange(hsv, (0, 90, 60), (12, 255, 255)) | cv2.inRange(hsv, (160, 90, 60), (180, 255, 255))
+    return float((rojo > 0).mean()) < 0.02
+
+
+def con_regla(im: Image.Image, caja: tuple[int, int, int, int]) -> Image.Image:
+    """El recorte con las coordenadas de la foto (0–1000) arriba y a la izquierda, fuera de la imagen: así el
+    agente centra el recorte siguiente en el sello en vez de calcularlo a ojo."""
+    borde, letra = 44, ImageFont.load_default(size=20)
+    salida = Image.new("RGB", (im.width + borde, im.height + borde), "white")
+    salida.paste(im, (borde, borde))
+    lapiz = ImageDraw.Draw(salida)
+    x0, y0, x1, y1 = caja
+    for i in range(5):
+        x, y = borde + i * (im.width - 1) // 4, borde + i * (im.height - 1) // 4
+        lapiz.line((x, borde - 10, x, borde), fill="black", width=2)
+        lapiz.line((borde - 10, y, borde, y), fill="black", width=2)
+        lapiz.text((min(max(x, borde + 18), salida.width - 24), 30), str(round(x0 + i * (x1 - x0) / 4)), fill="black", font=letra, anchor="ms")
+        lapiz.text((2, min(max(y, borde + 10), salida.height - 12)), str(round(y0 + i * (y1 - y0) / 4)), fill="black", font=letra, anchor="lm")
+    return salida
 
 
 def a_bloque(im: Image.Image, calidad: int = 90) -> dict:

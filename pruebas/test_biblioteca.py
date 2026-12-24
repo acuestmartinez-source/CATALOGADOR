@@ -44,6 +44,7 @@ def _publicadas(inter):
 
 def _sin_buscar_fuera(monkeypatch):
     monkeypatch.setattr(firmas, "buscar", lambda consulta, limite=10: [])  # ni red ni bases ajenas
+    monkeypatch.setattr(firmas, "parecidas", lambda consulta: [])
 
 
 def test_la_identidad_es_estable_y_la_del_contrato(tmp_path, monkeypatch):

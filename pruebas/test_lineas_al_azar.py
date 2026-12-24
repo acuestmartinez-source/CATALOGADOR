@@ -81,6 +81,7 @@ def test_ninguna_linea_al_azar_tumba_una_vuelta(tmp_path, monkeypatch):
     inter, imagenes = _montar(tmp_path, monkeypatch)
     monkeypatch.setattr(servicio.os, "fsync", lambda fd: None)  # rápida: el disco no es lo que se prueba
     monkeypatch.setattr(firmas, "buscar", lambda consulta, limite=10: [])  # ni red ni bases ajenas
+    monkeypatch.setattr(firmas, "parecidas", lambda consulta: [])
     rnd = random.Random(SEMILLA)
     correcciones = inter / "para_catalogador" / "biblioteca_correcciones.jsonl"
     cabecera_c = {"formato": "biblioteca_correcciones", "version": 1, "escrito_por": "identificacion",

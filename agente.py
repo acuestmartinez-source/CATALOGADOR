@@ -28,6 +28,7 @@ ESFUERZO = "medium"
 MAX_VUELTAS = 30          # peticiones a la API por obra, por si algo se enreda
 MAX_REANUDACIONES = 5     # pause_turn del servidor
 LADO_AMPLIACION = 1400
+MARGEN_AMPLIACION = 0.15  # de cada lado del recuadro que pide el agente
 TOPES = {"ampliar": 10, "buscar_sello_editor": 6, "buscar_firma": 5, "datar_censor": 3, "ukiyoe_buscar": 3, "ukiyoe_ficha": 4}
 # La pasada corta de una hermana (D-1798): sin ukiyo-e.org ni web. ukiyo-e.org va a tope 0 y no fuera de la
 # lista: las herramientas iguales que en la primera hoja dejan leer de caché las herramientas y el sistema.
@@ -75,8 +76,9 @@ LUPA = {
     "name": "ampliar",
     "description": (
         "Recorte ampliado de una de las fotos, para leer firma, sellos y cartuchos. Coordenadas de 0 a 1000 "
-        "(x de izquierda a derecha, y de arriba abajo). «mejora»: «contraste» para papel desvaído, «sin_rojo» si un "
-        "sello pisa la tinta, «solo_rojo» para leer un sello rojo, «tinta» para manchas y foxing."),
+        "(x de izquierda a derecha, y de arriba abajo); sale con un margen de más por cada lado y con esas "
+        "mismas coordenadas en el borde: léelas para centrar el recorte siguiente en lo que quieras ver. "
+        "«mejora»: «contraste» para papel desvaído, «sin_rojo» si un sello pisa la tinta, «solo_rojo» solo para un sello rojo (borra la tinta negra), «tinta» para manchas y foxing."),
     "input_schema": {
         "type": "object",
         "properties": {
@@ -126,10 +128,13 @@ CENSOR = {
 }
 
 HERRAMIENTAS_A = [LUPA, FIRMA, SELLO, CENSOR, UKIYOE_BUSCAR, UKIYOE_FICHA]
+# `direct`: sin él, el modelo busca desde código que a veces falla, y gasta las búsquedas sin ver ni un resultado
+# (2 de 5 el 24/12/2026; 21 de las 102 que llegaron a la web en la prueba ciega del 16/11 no leyeron ninguna página).
 HERRAMIENTAS_B = HERRAMIENTAS_A + [
-    {"type": "web_search_20260209", "name": "web_search", "max_uses": WEB_POR_PETICION, "blocked_domains": DOMINIOS_BLOQUEADOS},
+    {"type": "web_search_20260209", "name": "web_search", "max_uses": WEB_POR_PETICION, "blocked_domains": DOMINIOS_BLOQUEADOS,
+     "allowed_callers": ["direct"]},
     {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": WEB_POR_PETICION, "blocked_domains": DOMINIOS_BLOQUEADOS,
-     "max_content_tokens": 6000},
+     "max_content_tokens": 6000, "allowed_callers": ["direct"]},
 ]
 ORIGEN = {"buscar_sello_editor": "base documentada", "buscar_firma": "base documentada",
           "ukiyoe_ficha": "abierta", "ukiyoe_buscar": "solo buscador"}
@@ -145,8 +150,15 @@ def ampliar(imagenes: list[Path], entrada: dict) -> list[dict]:
     caja = tuple(max(0, min(1000, int(entrada[k]))) for k in ("x0", "y0", "x1", "y1"))
     if caja[2] - caja[0] < 5 or caja[3] - caja[1] < 5:
         return [{"type": "text", "text": "El recuadro es demasiado pequeño o está al revés: x1 > x0 e y1 > y0."}]
+    # Las coordenadas del modelo son aproximadas y cortaban los sellos por el borde (TDP-900161, 24/12/2026).
+    mx, my = round((caja[2] - caja[0]) * MARGEN_AMPLIACION), round((caja[3] - caja[1]) * MARGEN_AMPLIACION)
+    caja = (max(0, caja[0] - mx), max(0, caja[1] - my), min(1000, caja[2] + mx), min(1000, caja[3] + my))
     recorte = imagen.ampliar_imagen(imagen.recortar(imagenes[n - 1], caja), LADO_AMPLIACION)
-    return [imagen.a_bloque(imagen.mejorar(recorte, entrada.get("mejora") or "ninguna"))]
+    mejora, aviso = entrada.get("mejora") or "ninguna", []
+    if mejora == "solo_rojo" and imagen.rojo_casi_ausente(recorte):
+        mejora = "contraste"
+        aviso = [{"type": "text", "text": "Aquí casi no hay rojo: «solo_rojo» borraría un sello negro. Va con «contraste»."}]
+    return [imagen.a_bloque(imagen.con_regla(imagen.mejorar(recorte, mejora), caja))] + aviso
 
 
 def ejecutar(nombre: str, entrada: dict, imagenes: list[Path]) -> list[dict] | str:
@@ -172,7 +184,10 @@ def ejecutar(nombre: str, entrada: dict, imagenes: list[Path]) -> list[dict] | s
             vacio = "Ninguna firma documentada coincide: trata tu lectura como no cotejada."
         salida = {"confirmadas_por_el_taller": [{k: f[k] for k in ("lectura", "nombre", "parecido")} for f in propias],
                   "documentadas": [{k: f[k] for k in campos} for f in filas]}
-        return json.dumps(salida, ensure_ascii=False) if propias or filas else vacio
+        if nombre == "buscar_firma" and (cerca := firmas.parecidas(consulta)):
+            salida["a_un_caracter_de_tu_lectura"] = [{k: f[k] for k in ("nombre", "nombre_kanji", "nombre_completo", "fechas_artista")} for f in cerca]
+            salida["aviso"] = "Esas NO son un cotejo: amplía otra vez el sello y mira si el carácter que cambia es el que pone."
+        return json.dumps(salida, ensure_ascii=False) if len(salida) > 2 or propias or filas else vacio
     if nombre == "datar_censor":
         import censor
 
@@ -223,8 +238,16 @@ def ocr_ndl(foto: Path) -> list[dict]:
         clave = clave_ocr(foto)
         temporal = OCR_CACHE / "_trabajo" / (foto.parent.name if clave == f"{foto.parent.name}_{foto.stem}" else clave)
         temporal.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(python), "ocr.py", "--sourceimg", str(foto.resolve()), "--output", str(temporal.resolve())],
-                       cwd=NDL_OCR / "src", check=True, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        hecho = subprocess.run([str(python), "ocr.py", "--sourceimg", str(foto.resolve()), "--output", str(temporal.resolve())],
+                               cwd=NDL_OCR / "src", capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        if hecho.returncode:
+            error = (hecho.stderr or b"").decode("utf-8", "replace")
+            if "ZeroDivisionError" not in error:
+                raise RuntimeError(f"El OCR de la NDL falló: {error[-500:]}")
+            # sin una sola línea de texto, el OCR divide por cero (ocr.py, alllinecnt): es una foto sin texto
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text("[]", encoding="utf-8")
+            return []
         crudo = json.loads((temporal / f"{foto.stem}.json").read_text(encoding="utf-8"))
         ancho, alto = crudo["imginfo"]["img_width"], crudo["imginfo"]["img_height"]
         bloques = []
@@ -382,6 +405,7 @@ def catalogar(client, obra: dict, imagenes: list[Path], modelo: str = MODELO_POR
     uso = dict(entrada=0, salida=0, cache_escrita=0, cache_leida=0, busquedas=0, lecturas=0)
     usos = {k: 0 for k in TOPES}
     vistas: dict[str, str] = {}
+    pedidas: dict[str, tuple[str, str | None]] = {}  # id de cada lectura web → su URL y cómo constaba antes
     pasos: list[dict] = []
     fase, herramientas, pausas, avisado = "A", HERRAMIENTAS_A, 0, False
     buscar: list[str] = []
@@ -401,13 +425,22 @@ def catalogar(client, obra: dict, imagenes: list[Path], modelo: str = MODELO_POR
         sumar_uso(uso, respuesta.usage)
         for b in respuesta.content:
             if b.type == "server_tool_use" and b.name == "web_fetch":
-                vistas[b.input.get("url", "")] = "abierta"
+                url = b.input.get("url", "")
+                pedidas[b.id] = (url, vistas.get(url))
+                vistas[url] = "abierta"
                 pasos.append({"fase": fase, "herramienta": "web_fetch", "entrada": b.input})
             elif b.type == "server_tool_use" and b.name == "web_search":
                 pasos.append({"fase": fase, "herramienta": "web_search", "entrada": b.input})
             elif b.type == "web_search_tool_result" and isinstance(b.content, list):
                 for res in b.content:
                     vistas.setdefault(getattr(res, "url", "") or "", "solo buscador")
+            elif b.type in ("web_search_tool_result", "web_fetch_tool_result") and getattr(b.content, "error_code", None):
+                pasos.append({"fase": fase, "herramienta": b.type.removesuffix("_tool_result"), "error": b.content.error_code})
+                if b.tool_use_id in pedidas:  # pedida y no abierta: vuelve a lo que era, no es una fuente leída
+                    url, antes = pedidas[b.tool_use_id]
+                    vistas.pop(url, None)
+                    if antes:
+                        vistas[url] = antes
         mensajes.append({"role": "assistant", "content": respuesta.content})
         if respuesta.stop_reason == "pause_turn" and pausas < MAX_REANUDACIONES:
             pausas += 1

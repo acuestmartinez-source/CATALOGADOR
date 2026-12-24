@@ -3,6 +3,7 @@ Sin API: el agente se sustituye por un doble."""
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -405,6 +406,7 @@ def test_el_ocr_de_una_foto_de_remesa_trabaja_en_su_carpeta_y_una_ruta_larga_no_
         salida, foto = Path(orden[orden.index("--output") + 1]), Path(orden[orden.index("--sourceimg") + 1])
         salidas.append(salida.relative_to((tmp_path / "_ocr" / "_trabajo").resolve()).as_posix())
         (salida / f"{foto.stem}.json").write_text(json.dumps({"imginfo": {"img_width": 10, "img_height": 10}, "contents": []}), encoding="utf-8")
+        return subprocess.CompletedProcess(orden, 0, b"", b"")
 
     monkeypatch.setattr("subprocess.run", falso_ocr)
     for r in ("i/para_catalogador/remesas/remesa-000001/A/01.jpg", "i/para_catalogador/remesas/remesa-000002/A/01.jpg",
