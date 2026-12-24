@@ -44,3 +44,14 @@ def test_la_lupa_deja_margen_y_no_se_sale_de_la_foto(tmp_path, monkeypatch):
     for x0, x1 in ((650, 850), (900, 1000)):
         agente.ampliar([_foto(tmp_path)], {"imagen": 1, "x0": x0, "y0": 0, "x1": x1, "y1": 100, "mejora": "ninguna"})
     assert cajas == [(620, 0, 880, 115), (885, 0, 1000, 115)]
+
+
+def test_solo_rojo_no_borra_un_sello_negro(tmp_path):
+    negro, rojo = _foto(tmp_path), tmp_path / "r.jpg"
+    for ruta, color in ((negro, "black"), (rojo, (200, 20, 20))):
+        im = Image.new("RGB", (1000, 1000), "white")
+        im.paste(color, (400, 400, 600, 600))
+        im.save(ruta)
+    pide = {"imagen": 1, "x0": 350, "y0": 350, "x1": 650, "y1": 650, "mejora": "solo_rojo"}
+    assert [b["type"] for b in agente.ampliar([negro], pide)] == ["image", "text"]
+    assert [b["type"] for b in agente.ampliar([rojo], pide)] == ["image"]

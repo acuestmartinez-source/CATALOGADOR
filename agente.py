@@ -76,8 +76,9 @@ LUPA = {
     "name": "ampliar",
     "description": (
         "Recorte ampliado de una de las fotos, para leer firma, sellos y cartuchos. Coordenadas de 0 a 1000 "
-        "(x de izquierda a derecha, y de arriba abajo); sale con un margen de más por cada lado. "
-        "«mejora»: «contraste» para papel desvaído, «sin_rojo» si un sello pisa la tinta, «solo_rojo» para leer un sello rojo, «tinta» para manchas y foxing."),
+        "(x de izquierda a derecha, y de arriba abajo); sale con un margen de más por cada lado y con esas "
+        "mismas coordenadas en el borde: léelas para centrar el recorte siguiente en lo que quieras ver. "
+        "«mejora»: «contraste» para papel desvaído, «sin_rojo» si un sello pisa la tinta, «solo_rojo» solo para un sello rojo (borra la tinta negra), «tinta» para manchas y foxing."),
     "input_schema": {
         "type": "object",
         "properties": {
@@ -153,7 +154,11 @@ def ampliar(imagenes: list[Path], entrada: dict) -> list[dict]:
     mx, my = round((caja[2] - caja[0]) * MARGEN_AMPLIACION), round((caja[3] - caja[1]) * MARGEN_AMPLIACION)
     caja = (max(0, caja[0] - mx), max(0, caja[1] - my), min(1000, caja[2] + mx), min(1000, caja[3] + my))
     recorte = imagen.ampliar_imagen(imagen.recortar(imagenes[n - 1], caja), LADO_AMPLIACION)
-    return [imagen.a_bloque(imagen.mejorar(recorte, entrada.get("mejora") or "ninguna"))]
+    mejora, aviso = entrada.get("mejora") or "ninguna", []
+    if mejora == "solo_rojo" and imagen.rojo_casi_ausente(recorte):
+        mejora = "contraste"
+        aviso = [{"type": "text", "text": "Aquí casi no hay rojo: «solo_rojo» borraría un sello negro. Va con «contraste»."}]
+    return [imagen.a_bloque(imagen.con_regla(imagen.mejorar(recorte, mejora), caja))] + aviso
 
 
 def ejecutar(nombre: str, entrada: dict, imagenes: list[Path]) -> list[dict] | str:
