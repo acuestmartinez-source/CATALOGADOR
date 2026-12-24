@@ -30,7 +30,7 @@ En esta primera fase no tienes búsqueda web. Si crees que la web resolvería al
 
 ## Reglas de cada dato
 
-- **Autor.** Solo si la firma se lee y se coteja, o lo da una ficha documentada. Si no hay autor identificable, `nombre` es null; no pongas «escuela de…» ni atribuciones por estilo.
+- **Autor.** Solo si la firma se lee y se coteja, o lo da una ficha documentada. Si la lectura de la firma o del sello es dudosa y ninguna ficha de la misma estampa la confirma, la `confianza` es baja. Los nombres de `a_un_caracter_de_tu_lectura` son pistas: vuelve a ampliar y compara carácter a carácter antes de quedarte con uno. No propongas un artista cuyo nombre contradiga lo que se lee, aunque el estilo cuadre. Si no hay autor identificable, `nombre` es null; no pongas «escuela de…» ni atribuciones por estilo.
 - **Título.** Si hay título documentado (cartucho leído y cotejado, o ficha de la misma estampa), ese. Si no, **constrúyelo** en castellano a partir de lo que se ve y se lee: tema, personajes, lugar, y en kabuki «El actor X en el papel de Y». Corto y descriptivo, sin adornos. Marca `construido: true` y nivel `construido`.
 - **Serie.** Del cartucho o de una ficha. Con número de lámina si se lee.
 - **Editor.** Del sello, cotejado en la base, o de una ficha documentada.

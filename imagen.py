@@ -77,8 +77,11 @@ def mejorar(im: Image.Image, mejora: str) -> Image.Image:
         if mejora == "sin_rojo":  # el sello rojo se vuelve papel y queda la tinta negra
             gris[rojo > 0] = 255
             gris = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gris)
-        else:  # solo el sello, en negro sobre blanco
-            gris = np.where(rojo > 0, 0, 255).astype(np.uint8)
+        else:  # solo el sello, oscuro sobre blanco y con sus grises: en blanco y negro puro se empastaban los trazos
+            b, g, r = (c.astype(np.int16) for c in cv2.split(bgr))
+            cuanto = np.clip(r - (g + b) // 2, 0, None)
+            cuanto = np.clip(cuanto - np.percentile(cuanto, 20), 0, None)  # el tono del papel
+            gris = (255 - np.clip(cuanto * 255 / max(np.percentile(cuanto, 99), 1), 0, 255)).astype(np.uint8)
         salida = cv2.cvtColor(gris, cv2.COLOR_GRAY2BGR)
     elif mejora == "tinta":
         gris = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -92,7 +95,9 @@ def mejorar(im: Image.Image, mejora: str) -> Image.Image:
 
 def rojo_casi_ausente(im: Image.Image) -> bool:
     """Si «solo_rojo» dejaría el recorte casi en blanco: el sello es negro y ese filtro lo borra."""
-    return float((np.asarray(mejorar(im, "solo_rojo"))[..., 0] < 128).mean()) < 0.02
+    hsv = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2HSV)
+    rojo = cv2.inRange(hsv, (0, 90, 60), (12, 255, 255)) | cv2.inRange(hsv, (160, 90, 60), (180, 255, 255))
+    return float((rojo > 0).mean()) < 0.02
 
 
 def con_regla(im: Image.Image, caja: tuple[int, int, int, int]) -> Image.Image:

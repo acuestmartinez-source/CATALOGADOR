@@ -184,7 +184,10 @@ def ejecutar(nombre: str, entrada: dict, imagenes: list[Path]) -> list[dict] | s
             vacio = "Ninguna firma documentada coincide: trata tu lectura como no cotejada."
         salida = {"confirmadas_por_el_taller": [{k: f[k] for k in ("lectura", "nombre", "parecido")} for f in propias],
                   "documentadas": [{k: f[k] for k in campos} for f in filas]}
-        return json.dumps(salida, ensure_ascii=False) if propias or filas else vacio
+        if nombre == "buscar_firma" and (cerca := firmas.parecidas(consulta)):
+            salida["a_un_caracter_de_tu_lectura"] = [{k: f[k] for k in ("nombre", "nombre_kanji", "nombre_completo", "fechas_artista")} for f in cerca]
+            salida["aviso"] = "Esas NO son un cotejo: amplía otra vez el sello y mira si el carácter que cambia es el que pone."
+        return json.dumps(salida, ensure_ascii=False) if len(salida) > 2 or propias or filas else vacio
     if nombre == "datar_censor":
         import censor
 

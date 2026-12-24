@@ -7,6 +7,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agente  # noqa: E402
+import firmas  # noqa: E402
 import imagen  # noqa: E402
 from test_paso_2 import _Cliente, _uso  # noqa: E402
 
@@ -55,3 +56,11 @@ def test_solo_rojo_no_borra_un_sello_negro(tmp_path):
     pide = {"imagen": 1, "x0": 350, "y0": 350, "x1": 650, "y1": 650, "mejora": "solo_rojo"}
     assert [b["type"] for b in agente.ampliar([negro], pide)] == ["image", "text"]
     assert [b["type"] for b in agente.ampliar([rojo], pide)] == ["image"]
+
+
+def test_un_caracter_mal_leido_no_pierde_al_artista(monkeypatch):
+    fila = {"id_nombre": "n1", "nombre": "Seitei", "nombre_kanji": "省亭", "nombre_completo": "", "fechas_artista": "", "firma": "省亭"}
+    otra = {**fila, "id_nombre": "n2", "nombre": "Bairei", "nombre_kanji": "楳嶺", "firma": "楳嶺"}
+    monkeypatch.setattr(firmas, "_tabla", lambda: [fila, otra])
+    assert [f["nombre"] for f in firmas.parecidas("省高")] == ["Seitei"]
+    assert firmas.parecidas("省亭") == []  # bien leído: no hacen falta pistas
