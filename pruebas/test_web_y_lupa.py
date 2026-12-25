@@ -80,3 +80,12 @@ def test_una_foto_sin_texto_no_para_la_obra(tmp_path, monkeypatch):
         agente.ocr_ndl(foto)
     error[0] = b"ZeroDivisionError: division by zero"
     assert agente.ocr_ndl(foto) == []
+
+
+def test_una_foto_de_camara_se_encoge_entera_y_la_lupa_recorta_de_la_original(tmp_path, monkeypatch):
+    ruta, vistos = tmp_path / "g.jpg", []
+    Image.new("RGB", (4000, 6000), "white").save(ruta)
+    monkeypatch.setattr(imagen, "a_bloque", lambda im, calidad=90: vistos.append(im.size) or {"type": "image"})
+    agente.bloque_imagen(ruta)
+    agente.ampliar([ruta], {"imagen": 1, "x0": 0, "y0": 0, "x1": 1000, "y1": 1000})
+    assert vistos[0] == (1200, 1800) and max(vistos[1]) < 1900  # el borde con las coordenadas va aparte

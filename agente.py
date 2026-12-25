@@ -28,6 +28,7 @@ ESFUERZO = "medium"
 MAX_VUELTAS = 30          # peticiones a la API por obra, por si algo se enreda
 MAX_REANUDACIONES = 5     # pause_turn del servidor
 LADO_AMPLIACION = 1400
+LADO_FOTO = 1800          # la foto entera que ve el modelo; la lupa recorta siempre de la original
 MARGEN_AMPLIACION = 0.15  # de cada lado del recuadro que pide el agente
 TOPES = {"ampliar": 10, "buscar_sello_editor": 6, "buscar_firma": 5, "datar_censor": 3, "ukiyoe_buscar": 3, "ukiyoe_ficha": 4}
 # La pasada corta de una hermana (D-1798): sin ukiyo-e.org ni web. ukiyo-e.org va a tope 0 y no fuera de la
@@ -37,8 +38,9 @@ MAX_VUELTAS_HERMANA = 8
 WEB_POR_PETICION = 4      # max_uses de la API, que cuenta por petición
 WEB_POR_OBRA = 8          # tope de búsquedas, y otro de lecturas, sumando la fase B entera
 
-# USD por millón de tokens: entrada, salida, lectura de caché (octubre de 2026). Escribir en caché: 1,25 × entrada.
-PRECIOS = {"claude-sonnet-5-5": (2.0, 10.0, 0.20), "claude-opus-5-5": (4.0, 20.0, 0.20), "claude-haiku-4-5": (1.0, 5.0, 0.10)}
+# USD por millón de tokens: entrada, salida, lectura de caché (25/12/2026). Escribir en caché: 1,25 × entrada.
+PRECIOS = {"claude-sonnet-5-6": (2.0, 10.0, 0.10), "claude-opus-5-6": (4.0, 20.0, 0.20),
+           "claude-sonnet-5-5": (2.0, 10.0, 0.10), "claude-opus-5-5": (4.0, 20.0, 0.20), "claude-haiku-4-5": (1.0, 5.0, 0.10)}
 USD_POR_BUSQUEDA = 0.01
 EUR_POR_USD = 0.92  # ponytail: tipo fijo; los informes dicen que es aproximado
 
@@ -154,6 +156,7 @@ def ampliar(imagenes: list[Path], entrada: dict) -> list[dict]:
     mx, my = round((caja[2] - caja[0]) * MARGEN_AMPLIACION), round((caja[3] - caja[1]) * MARGEN_AMPLIACION)
     caja = (max(0, caja[0] - mx), max(0, caja[1] - my), min(1000, caja[2] + mx), min(1000, caja[3] + my))
     recorte = imagen.ampliar_imagen(imagen.recortar(imagenes[n - 1], caja), LADO_AMPLIACION)
+    recorte.thumbnail((LADO_FOTO, LADO_FOTO))  # un recorte grande de una foto de cámara no cabe en la API
     mejora, aviso = entrada.get("mejora") or "ninguna", []
     if mejora == "solo_rojo" and imagen.rojo_casi_ausente(recorte):
         mejora = "contraste"
@@ -354,7 +357,9 @@ def bloque_imagen(ruta: Path) -> dict:
     """La foto vuelta a codificar, como la lupa: solo los píxeles, sin su EXIF, XMP ni IPTC (D-1840)."""
     import imagen
 
-    return imagen.a_bloque(imagen.recortar(ruta, None))
+    foto = imagen.recortar(ruta, None)
+    foto.thumbnail((LADO_FOTO, LADO_FOTO))
+    return imagen.a_bloque(foto)
 
 
 def medida(v) -> str:
