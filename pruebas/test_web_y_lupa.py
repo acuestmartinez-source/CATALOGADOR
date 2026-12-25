@@ -13,7 +13,7 @@ import firmas  # noqa: E402
 import imagen  # noqa: E402
 from test_paso_2 import _Cliente, _uso  # noqa: E402
 
-PIDE_WEB = N(stop_reason="end_turn", usage=_uso(), content=[N(
+PIDE_WEB = N(stop_reason="end_turn", usage=_uso(), content=[N(type="thinking", thinking="", signature="A"), N(
     type="text", text='```json\n{"tipo_obra": "estampa suelta", "buscar_mas": ["editor"]}\n```')])
 URL = "https://collections.mfa.org/objects/1"
 
@@ -34,6 +34,8 @@ def test_la_web_se_llama_directa_y_un_fallo_se_guarda_y_no_cuenta_como_leida(tmp
         N(type="text", text='```json\n{"vinculadas": [{"url": "%s"}], "buscar_mas": []}\n```' % URL)])
     cliente = _Cliente([PIDE_WEB, fase_b])
     r = agente.catalogar(cliente, {"referencia": "TDP-000001"}, [_foto(tmp_path)])
+    # al añadir la web, el pensamiento de la fase A no vuelve: los modelos 5.6 lo rechazan con un 400
+    assert [b.type for b in cliente.enviadas[1]["messages"][1]["content"]] == ["text"]
     web = [t for t in cliente.enviadas[1]["tools"] if t["name"].startswith("web_")]
     assert len(web) == 2 and all(t["allowed_callers"] == ["direct"] for t in web)
     assert [p["error"] for p in r["pasos"] if "error" in p] == ["max_uses_exceeded", "url_not_accessible"]

@@ -456,6 +456,11 @@ def catalogar(client, obra: dict, imagenes: list[Path], modelo: str = MODELO_POR
                 break
             # Fase B: la misma conversación, con la web añadida y solo para lo que el agente pidió.
             fase, herramientas = "B", HERRAMIENTAS_B
+            # Los modelos 5.6 atan cada bloque de pensamiento a las herramientas con que se escribió, y al añadir la web
+            # dan un 400 (25/12/2026). La fase A ya está cerrada: se quitan enteros y queda lo leído y lo escrito.
+            for m in mensajes:
+                if m["role"] == "assistant":
+                    m["content"] = [b for b in m["content"] if b.type not in ("thinking", "redacted_thinking")]
             mensajes.append({"role": "user", "content": [{"type": "text", "text": (
                 "Fase B. Ahora tienes búsqueda y lectura web, como mucho ocho búsquedas y ocho lecturas, SOLO para: "
                 + "; ".join(buscar) + ". Prefiere fichas de museos (MFA, Met, Art Institute of Chicago, British Museum, "
